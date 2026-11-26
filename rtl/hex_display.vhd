@@ -1,13 +1,14 @@
 library ieee;
 use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
 
--- seg(6 downto 0) = g f e d c b a, active low.
+-- Conversor hexadecimal (4 bits) para display de 7 segmentos (ativo baixo: gfedcba)
 entity hex_display is
     port (
         nibble : in  std_logic_vector(3 downto 0);
         seg    : out std_logic_vector(6 downto 0)
     );
-end entity;
+end hex_display;
 
 architecture rtl of hex_display is
 begin
@@ -31,5 +32,4 @@ begin
         "0001110" when x"F",
         "1111111" when others;
 
-end architecture;
-
+end rtl;

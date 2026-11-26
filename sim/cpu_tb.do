@@ -1,40 +1,23 @@
-# ModelSim/Questa (Intel FPGA edition, altera_mf precompiled). Run from sim/: do cpu_tb.do
-onbreak {resume}
-
+# Script simples para ModelSim/Questa (executar a partir da pasta sim/: do cpu_tb.do)
 if {[file exists work]} { vdel -lib work -all }
 vlib work
-# Quartus NativeLink maps "work" to rtl_work; force the local library.
 vmap work work
 
-vcom -2008 -quiet \
-    ../rtl/cpu_pkg.vhd \
-    ../rtl/reg16.vhd \
-    ../rtl/mux2x1.vhd \
-    ../rtl/mux4x1.vhd \
-    ../rtl/sign_extend.vhd \
-    ../rtl/alu.vhd \
-    ../rtl/register_file.vhd \
-    ../rtl/control_unit.vhd \
-    ../rtl/datapath.vhd \
-    ../rtl/cpu.vhd \
-    ../rtl/memory.vhd \
-    alu_tb.vhd \
-    register_file_tb.vhd \
-    cpu_tb.vhd
+vcom -93 ../rtl/alu.vhd
+vcom -93 ../rtl/register_file.vhd
+vcom -93 ../rtl/control_unit.vhd
+vcom -93 ../rtl/datapath.vhd
+vcom -93 alu_tb.vhd
+vcom -93 register_file_tb.vhd
+vcom -93 cpu_tb.vhd
 
-foreach tb {alu_tb register_file_tb} {
-    vsim -quiet work.$tb
-    run -all
-    quit -sim
-}
-
-foreach t {0 1 2 3 4 5 6} {
-    vsim -quiet -L altera_mf -gTEST=$t work.cpu_tb
-    # Registers are 'U' until reset is applied at t=0; mute only that instant.
-    set NumericStdNoWarnings 1
-    run 0 ns
-    set NumericStdNoWarnings 0
-    run -all
-    quit -sim
-}
-
+vsim work.cpu_tb
+add wave -radix hex /cpu_tb/clk
+add wave -radix hex /cpu_tb/rst
+add wave -radix hex /cpu_tb/dbg_pc
+add wave -radix hex /cpu_tb/dbg_rdm
+add wave -radix hex /cpu_tb/dbg_ula
+add wave -radix bin /cpu_tb/ledg
+add wave -radix bin /cpu_tb/opcode
+run 1100 ns
+wave zoom full

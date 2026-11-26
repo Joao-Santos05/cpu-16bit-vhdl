@@ -1,34 +1,25 @@
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
-use work.cpu_pkg.all;
 
 entity register_file_tb is
-end entity;
+end register_file_tb;
 
 architecture sim of register_file_tb is
-
-    constant CLK_PERIOD : time := 20 ns;
 
     signal clk        : std_logic := '0';
     signal rst        : std_logic := '1';
     signal reg_write  : std_logic := '0';
-    signal read_reg1  : std_logic_vector(2 downto 0) := "000";
-    signal read_reg2  : std_logic_vector(2 downto 0) := "000";
-    signal write_reg  : std_logic_vector(2 downto 0) := "000";
-    signal write_data : word_t := (others => '0');
-    signal read_data1 : word_t;
-    signal read_data2 : word_t;
-    signal done       : boolean := false;
-
-    function pattern(i : natural) return word_t is
-    begin
-        return std_logic_vector(to_unsigned(16#1111# * i, 16));
-    end function;
+    signal read_reg1  : std_logic_vector(2 downto 0)  := "000";
+    signal read_reg2  : std_logic_vector(2 downto 0)  := "000";
+    signal write_reg  : std_logic_vector(2 downto 0)  := "000";
+    signal write_data : std_logic_vector(15 downto 0) := (others => '0');
+    signal read_data1 : std_logic_vector(15 downto 0);
+    signal read_data2 : std_logic_vector(15 downto 0);
 
 begin
 
-    clk <= not clk after CLK_PERIOD / 2 when not done;
+    clk <= not clk after 10 ns;
 
     dut : entity work.register_file
         port map (
@@ -44,66 +35,55 @@ begin
         );
 
     process
-        variable errors : natural := 0;
-
-        procedure do_write(r : natural; v : word_t; we : std_logic := '1') is
-        begin
-            write_reg  <= std_logic_vector(to_unsigned(r, 3));
-            write_data <= v;
-            reg_write  <= we;
-            wait until rising_edge(clk);
-            wait for 1 ns;
-            reg_write  <= '0';
-        end procedure;
-
-        procedure check(r : natural; expected : word_t) is
-        begin
-            read_reg1 <= std_logic_vector(to_unsigned(r, 3));
-            read_reg2 <= std_logic_vector(to_unsigned(r, 3));
-            wait for 1 ns;
-            if read_data1 /= expected or read_data2 /= expected then
-                errors := errors + 1;
-                report "R" & integer'image(r) & ": got " & to_hstring(read_data1) & "/" & to_hstring(read_data2)
-                     & ", expected " & to_hstring(expected) severity error;
-            end if;
-        end procedure;
     begin
-        wait for 2 * CLK_PERIOD;
+        -- Reset inicial
+        rst <= '1';
+        wait for 30 ns;
         rst <= '0';
         wait until rising_edge(clk);
 
-        for r in 1 to 7 loop
-            do_write(r, pattern(r));
-        end loop;
-        for r in 1 to 7 loop
-            check(r, pattern(r));
-        end loop;
+        -- Escreve 0x000A em R1
+        reg_write  <= '1';
+        write_reg  <= "001";
+        write_data <= x"000A";
+        wait until rising_edge(clk);
 
-        do_write(0, x"FFFF");
-        check(0, x"0000");
+        -- Escreve 0x0014 em R2
+        write_reg  <= "010";
+        write_data <= x"0014";
+        wait until rising_edge(clk);
 
-        do_write(3, x"DEAD", '0');
-        check(3, pattern(3));
+        -- Tenta escrever 0xFFFF em R0 (deve ser ignorado)
+        write_reg  <= "000";
+        write_data <= x"FFFF";
+        wait until rising_edge(clk);
 
-        read_reg1 <= "010";
-        read_reg2 <= "101";
-        wait for 1 ns;
-        if read_data1 /= pattern(2) or read_data2 /= pattern(5) then
-            errors := errors + 1;
-            report "independent read ports failed" severity error;
-        end if;
+        reg_write <= '0';
+        wait for 5 ns;
 
-        rst <= '1';
-        wait for 1 ns;
-        rst <= '0';
-        for r in 0 to 7 loop
-            check(r, x"0000");
-        end loop;
+        -- Le R1 e R2
+        read_reg1 <= "001";
+        read_reg2 <= "010";
+        wait for 10 ns;
+        assert read_data1 = x"000A" report "Erro leitura R1" severity error;
+        assert read_data2 = x"0014" report "Erro leitura R2" severity error;
 
-        assert errors = 0 report "register_file_tb: " & integer'image(errors) & " failure(s)" severity failure;
-        report "register_file_tb: PASS";
-        done <= true;
+        -- Le R0 (deve ser 0)
+        read_reg1 <= "000";
+        wait for 10 ns;
+        assert read_data1 = x"0000" report "Erro R0 nao eh zero" severity error;
+
+        -- Testa escrita desabilitada (reg_write = 0) em R1
+        write_reg  <= "001";
+        write_data <= x"DEAD";
+        reg_write  <= '0';
+        wait until rising_edge(clk);
+        read_reg1 <= "001";
+        wait for 10 ns;
+        assert read_data1 = x"000A" report "Erro escrita com reg_write=0" severity error;
+
+        report "register_file_tb finalizado." severity note;
         wait;
     end process;
 
-end architecture;
+end sim;

@@ -1,15 +1,8 @@
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
-use work.cpu_pkg.all;
 
 entity cpu_top is
-    generic (
-        INIT_FILE     : string   := "../mif/programa_teste.mif";
-        ADDR_WIDTH    : positive := 8;
-        STABLE_CYCLES : positive := 500_000;
-        RUNTIME_MOD   : boolean  := true
-    );
     port (
         CLOCK_50 : in  std_logic;
         KEY      : in  std_logic_vector(3 downto 0);
@@ -25,26 +18,42 @@ entity cpu_top is
         LEDG     : out std_logic_vector(8 downto 0);
         LEDR     : out std_logic_vector(17 downto 0)
     );
-end entity;
+end cpu_top;
 
 architecture rtl of cpu_top is
 
+    -- Reset sincronizado a partir de KEY(1) (ativo baixo)
     signal rst_meta, rst : std_logic := '1';
-    signal step          : std_logic;
+    signal step_en       : std_logic;
 
-    signal mem_addr      : word_t;
-    signal mem_wdata     : word_t;
-    signal mem_rdata     : word_t;
+    -- Sinais entre control_unit e datapath
+    signal opcode        : std_logic_vector(3 downto 0);
+    signal zero          : std_logic;
+    signal pc_write      : std_logic;
+    signal pc_src        : std_logic_vector(1 downto 0);
+    signal end_src       : std_logic;
+    signal ir_write      : std_logic;
+    signal rega_write    : std_logic;
+    signal regb_write    : std_logic;
+    signal reg_src2      : std_logic;
+    signal alu_src_b     : std_logic;
+    signal alu_op        : std_logic_vector(2 downto 0);
+    signal alu_out_write : std_logic;
+    signal reg_write     : std_logic;
+    signal mem_to_reg    : std_logic;
     signal mem_write     : std_logic;
 
-    signal pc            : word_t;
-    signal rdm           : word_t;
-    signal alu_out       : word_t;
-    signal state         : std_logic_vector(3 downto 0);
-    signal hex_hi        : word_t;
+    -- Sinais para displays e LEDs
+    signal pc         : std_logic_vector(15 downto 0);
+    signal rdm        : std_logic_vector(15 downto 0);
+    signal reg_ula    : std_logic_vector(15 downto 0);
+    signal hex_hi     : std_logic_vector(15 downto 0);
+    signal ledg_state : std_logic_vector(3 downto 0);
+    signal ledr_state : std_logic_vector(13 downto 0);
 
 begin
 
+    -- Sincronizador de reset (KEY1 pressionado = '0' -> rst = '1')
     process (CLOCK_50)
     begin
         if rising_edge(CLOCK_50) then
@@ -53,37 +62,66 @@ begin
         end if;
     end process;
 
+    -- Debouncer do KEY0 gera pulso de 1 ciclo de clock para habilitar a CPU
     u_debouncer : entity work.debouncer
-        generic map (STABLE_CYCLES => STABLE_CYCLES)
-        port map (clk => CLOCK_50, rst => rst, btn_n => KEY(0), pulse => step);
-
-    u_cpu : entity work.cpu
-        port map (
-            clk         => CLOCK_50,
-            rst         => rst,
-            en          => step,
-            mem_addr    => mem_addr,
-            mem_wdata   => mem_wdata,
-            mem_rdata   => mem_rdata,
-            mem_write   => mem_write,
-            dbg_pc      => pc,
-            dbg_ir      => open,
-            dbg_rdm     => rdm,
-            dbg_alu_out => alu_out,
-            dbg_state   => state
-        );
-
-    u_memory : entity work.memory
-        generic map (ADDR_WIDTH => ADDR_WIDTH, INIT_FILE => INIT_FILE, RUNTIME_MOD => RUNTIME_MOD)
         port map (
             clk   => CLOCK_50,
-            we    => mem_write,
-            addr  => mem_addr(ADDR_WIDTH - 1 downto 0),
-            wdata => mem_wdata,
-            rdata => mem_rdata
+            rst   => rst,
+            btn_n => KEY(0),
+            pulse => step_en
         );
 
-    hex_hi <= alu_out when SW(17) = '1' else rdm;
+    u_control : entity work.control_unit
+        port map (
+            clk           => CLOCK_50,
+            rst           => rst,
+            en            => step_en,
+            opcode        => opcode,
+            zero          => zero,
+            pc_write      => pc_write,
+            pc_src        => pc_src,
+            end_src       => end_src,
+            ir_write      => ir_write,
+            rega_write    => rega_write,
+            regb_write    => regb_write,
+            reg_src2      => reg_src2,
+            alu_src_b     => alu_src_b,
+            alu_op        => alu_op,
+            alu_out_write => alu_out_write,
+            reg_write     => reg_write,
+            mem_to_reg    => mem_to_reg,
+            mem_write     => mem_write,
+            ledg          => ledg_state,
+            ledr          => ledr_state
+        );
+
+    u_datapath : entity work.datapath
+        port map (
+            clk           => CLOCK_50,
+            rst           => rst,
+            en            => step_en,
+            pc_write      => pc_write,
+            pc_src        => pc_src,
+            end_src       => end_src,
+            ir_write      => ir_write,
+            rega_write    => rega_write,
+            regb_write    => regb_write,
+            reg_src2      => reg_src2,
+            alu_src_b     => alu_src_b,
+            alu_op        => alu_op,
+            alu_out_write => alu_out_write,
+            reg_write     => reg_write,
+            mem_to_reg    => mem_to_reg,
+            mem_write     => mem_write,
+            opcode        => opcode,
+            zero          => zero,
+            dbg_pc        => pc,
+            dbg_rdm       => rdm,
+            dbg_ula       => reg_ula
+        );
+
+    -- HEX3..HEX0 exibem PC; HEX7..HEX4 exibem RDM (SW17=0) ou RegULA (SW17=1)
+    hex_hi <= reg_ula when SW(17) = '1' else rdm;
 
     u_hex0 : entity work.hex_display port map (nibble => pc(3 downto 0),       seg => HEX0);
     u_hex1 : entity work.hex_display port map (nibble => pc(7 downto 4),       seg => HEX1);
@@ -94,13 +132,8 @@ begin
     u_hex6 : entity work.hex_display port map (nibble => hex_hi(11 downto 8),  seg => HEX6);
     u_hex7 : entity work.hex_display port map (nibble => hex_hi(15 downto 12), seg => HEX7);
 
-    LEDG <= "00000" & state;
+    -- LEDG[3:0] = codigo binario do estado; LEDR[13:0] = estado em one-hot
+    LEDG <= "00000" & ledg_state;
+    LEDR <= "0000" & ledr_state;
 
-    process (state)
-    begin
-        LEDR <= (others => '0');
-        LEDR(to_integer(unsigned(state))) <= '1';
-    end process;
-
-end architecture;
-
+end rtl;
