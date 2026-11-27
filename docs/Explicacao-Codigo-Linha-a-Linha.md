@@ -173,6 +173,8 @@ entity control_unit is
         pc_write      : out std_logic;                     -- Habilita escrita no PC
         pc_src        : out std_logic_vector(1 downto 0);  -- 00: PC+1 | 01: PC+imm | 10: JMP
         end_src       : out std_logic;                     -- 0: PC | 1: RegULA (endereco da RAM)
+        rdm_src       : out std_logic;                     -- 0: ram_q | 1: RegB
+        rdm_write     : out std_logic;                     -- Habilita captura no RDM
         ir_write      : out std_logic;                     -- Habilita captura da instrucao no IR
         rega_write    : out std_logic;                     -- Habilita captura em RegA
         regb_write    : out std_logic;                     -- Habilita captura em RegB
@@ -207,7 +209,7 @@ Na `architecture rtl`:
    A FSM só muda de estado quando `en = '1'` na borda de subida do clock `CLOCK_50`.
 3. **Processo combinacional (`process (estado, opcode, zero)`):**
    * Inicia atribuindo valor padrão `'0'` (ou `"00"`/`"000"`) a todas as saídas para **evitar inferência de latches**.
-   * No `case estado is`, cada estado ativa exatamente os sinais necessários daquele ciclo, define `ledg` (de `"0000"` a `"1101"`) e `ledr` (bit correspondente em `'1'`) explicitamente, e escolhe `prox_estado`.
+   * No `case estado is`, cada estado ativa exatamente os sinais necessários daquele ciclo (`S_WAIT_MEM` ativa `ir_write`, `rdm_src='0'`, `rdm_write='1'`; `S_EXEC_LD_WB` ativa `mem_to_reg='1'`, `reg_write='1'`, `rdm_src='0'`, `rdm_write='1'`; `S_EXEC_ST_ADDR` ativa `rdm_src='1'`, `rdm_write='1'` junto ao cálculo do endereço), define `ledg` (de `"0000"` a `"1101"`) e `ledr` (bit correspondente em `'1'`) explicitamente, e escolhe `prox_estado`.
    * Em `S_DECODE`, um `case opcode is` desvia para o fluxo da instrução (`S_EXEC_R`, `S_EXEC_ADDI`, `S_EXEC_LD_ADDR`, `S_EXEC_ST_ADDR`, `S_EXEC_BEQ`, `S_EXEC_BNE`, `S_EXEC_JMP`) ou retorna a `S_FETCH` para opcodes inválidos (`1011`–`1111`).
 4. **Atribuição concorrente de `reg_src2`:**
    ```vhdl
@@ -226,37 +228,32 @@ Na `architecture rtl`:
 ## 4. `rtl/datapath.vhd`
 
 ### Objetivo do Módulo
-Contém a memória RAM unificada (`256 x 16` bits), os registradores internos (`pc`, `ir`, `reg_a`, `reg_b`, `reg_ula`), os multiplexadores de controle de fluxo, o extensor de sinal (`6 -> 16` bits), os somadores de `PC+1` e `PC+imm`, e instancia `register_file` e `alu`.
+Contém a memória RAM unificada (`256 x 16` bits), os registradores internos (`pc`, `ir`, `rdm`, `reg_a`, `reg_b`, `reg_ula`), os multiplexadores de controle de fluxo, o extensor de sinal (`6 -> 16` bits), os somadores de `PC+1` e `PC+imm`, e instancia `register_file` e `alu` via declarações `component`.
 
 ### Explicação Detalhada Linha a Linha / Bloco a Bloco
 
-1. **Declaração e inicialização da RAM unificada:**
+1. **Declaração da RAM unificada e `RDM`:**
    ```vhdl
    type ram_type is array (0 to 255) of std_logic_vector(15 downto 0);
-
-   function init_ram return ram_type is
-       variable tmp : ram_type := (others => (others => '0'));
-   begin
-       tmp(0) := "0101001000000101"; -- ADDI R1, R0, 5
-       ...
-       tmp(6) := "1010000000000110"; -- JMP  6
-       return tmp;
-   end function;
-
-   signal ram          : ram_type := init_ram;
-   signal mem_data_out : std_logic_vector(15 downto 0) := (others => '0');
+   signal ram   : ram_type;
+   signal ram_q : std_logic_vector(15 downto 0) := (others => '0');
+   signal rdm   : std_logic_vector(15 downto 0) := (others => '0');
 
    attribute ram_init_file : string;
    attribute ram_init_file of ram : signal is "programa_teste.mif";
    ```
    * O atributo `ram_init_file` instrui o Quartus a inicializar os blocos de memória M9K com o arquivo `programa_teste.mif`.
-   * A função `init_ram` garante que, na simulação comportamental no ModelSim (onde atributos de síntese são ignorados), a RAM já inicie com o programa de teste carregado.
+   * `ram_q` é a saída registrada da RAM e `rdm` é o Registrador de Dados da Memória, que recebe `ram_q` (`rdm_src = '0'`) ou `reg_b` (`rdm_src = '1'`).
+   * Na simulação no ModelSim, o script `sim/cpu_tb.do` carrega `../mif/programa_teste.mif` diretamente em `/cpu_tb/u_datapath/ram` usando `mem load`.
 
 2. **Registradores internos (borda de subida com `rst` e `en`):**
-   * `pc`, `ir`, `reg_a`, `reg_b` e `reg_ula` são atualizados em `rising_edge(clk)` quando `en = '1'` e seus respectivos sinais `*_write` estão em `'1'`.
+   * `pc`, `ir`, `rdm`, `reg_a`, `reg_b` e `reg_ula` são atualizados em `rising_edge(clk)` quando `en = '1'` e seus respectivos sinais `*_write` estão em `'1'`.
+   * Quando `rdm_write = '1'`, `rdm` captura `reg_b` se `rdm_src = '1'` (estado `S_EXEC_ST_ADDR`), ou `ram_q` se `rdm_src = '0'` (`S_WAIT_MEM` e `S_EXEC_LD_WB`).
 
 3. **Processo exclusivo da RAM (sem `rst`):**
    ```vhdl
+   -- O bloco sincrono da RAM ja registra o endereco na entrada,
+   -- fazendo o papel do REM sem adicionar 1 ciclo extra de latencia.
    mem_addr <= reg_ula(7 downto 0) when end_src = '1' else pc(7 downto 0);
 
    process (clk)
@@ -264,15 +261,15 @@ Contém a memória RAM unificada (`256 x 16` bits), os registradores internos (`
        if rising_edge(clk) then
            if en = '1' then
                if mem_write = '1' then
-                   ram(to_integer(unsigned(mem_addr))) <= reg_b;
+                   ram(to_integer(unsigned(mem_addr))) <= rdm;
                end if;
-               mem_data_out <= ram(to_integer(unsigned(mem_addr)));
+               ram_q <= ram(to_integer(unsigned(mem_addr)));
            end if;
        end if;
    end process;
    ```
    * Não há `rst` na RAM para que o Quartus consiga inferir memória em bloco (M9K).
-   * Como `mem_addr` vem direto do MUX (`pc` ou `reg_ula`), sem registrador `REM`, a leitura atualiza `mem_data_out` em uma única borda de subida.
+   * Como `mem_addr` vem direto do MUX (`pc` ou `reg_ula`), sem registrador `REM`, a leitura atualiza `ram_q` em uma única borda de subida.
 
 4. **Extensão de sinal, somadores e MUXes:**
    * `imm_ext <= (15 downto 6 => ir(5)) & ir(5 downto 0);` replica o bit de sinal `ir(5)` para os bits `15..6`.
@@ -281,13 +278,14 @@ Contém a memória RAM unificada (`256 x 16` bits), os registradores internos (`
    * `pc_jmp <= "0000" & ir(11 downto 0);` (zero-extension de 12 para 16 bits).
    * `with pc_src select pc_next <= ...` seleciona o próximo valor de `PC`.
    * `rs2_addr` escolhe `ir(11 downto 9)` (`Ri`) ou `ir(5 downto 3)` (`Rk`).
-   * `wb_data` escolhe `mem_data_out` (`LD`) ou `reg_ula` (Tipo R / `ADDI`).
+   * `wb_data <= rdm when mem_to_reg = '1' else reg_ula;` escolhe `rdm` (`LD`) ou `reg_ula` (Tipo R / `ADDI`).
    * `rf_we <= en and reg_write;` garante que o banco só grave quando `en = '1'`.
    * `alu_b` escolhe `imm_ext` ou `reg_b`.
+   * `register_file` e `alu` são declarados via `component` na `architecture` e instanciados por nome.
 
 ### Pontos-Chave para a Apresentação
 1. **Como funciona a leitura da memória em apenas 1 ciclo de espera (`S_WAIT_MEM`) usando apenas `rising_edge(clk)`?**
-   * No estado `S_FETCH`, `end_src = '0'` coloca `PC` diretamente em `mem_addr`. Na borda de subida ao final de `S_FETCH`, a RAM registra `ram(PC)` em `mem_data_out` (e `PC` incrementa para `PC + 1`). Assim, durante todo o estado `S_WAIT_MEM`, `mem_data_out` já contém a instrução válida, que é capturada por `IR` na borda seguinte.
+   * No estado `S_FETCH`, `end_src = '0'` coloca `PC` diretamente em `mem_addr`. Na borda de subida ao final de `S_FETCH`, a RAM registra `ram(PC)` em `ram_q` (e `PC` incrementa para `PC + 1`). Assim, durante todo o estado `S_WAIT_MEM`, `ram_q` já contém a instrução válida, que é capturada por `IR` e `RDM` na borda seguinte.
 2. **Por que o processo da RAM não possui sinal de `rst`?**
    * Memórias dedicadas (M9K) da FPGA Cyclone IV não possuem *reset* síncrono/assíncrono para todas as células de memória. Se houvesse `if rst = '1' then ram <= ...`, o Quartus sintetizaria a RAM usando milhares de registradores lógicos (FFs) em vez de blocos M9K.
 
@@ -412,7 +410,7 @@ end rtl;
 
 * **Reset sincronizado:** Um processo em `rising_edge(CLOCK_50)` passa `not KEY(1)` por dois flip-flops (`rst_meta` e `rst`), transformando o botão ativo baixo `KEY(1)` em um sinal de reset ativo alto síncrono com o clock.
 * **Controle de passo:** `u_debouncer` recebe `KEY(0)` e gera `step_en`, ligado à entrada `en` de `u_control` e `u_datapath`.
-* **Interconexão Controle ↔ Datapath:** Todos os sinais de controle (`pc_write`, `pc_src`, `end_src`, `ir_write`, `rega_write`, `regb_write`, `reg_src2`, `alu_src_b`, `alu_op`, `alu_out_write`, `reg_write`, `mem_to_reg`, `mem_write`) e retorno (`opcode`, `zero`) são ligados diretamente por sinais internos.
+* **Interconexão Controle ↔ Datapath:** Todos os sinais de controle (`pc_write`, `pc_src`, `end_src`, `rdm_src`, `rdm_write`, `ir_write`, `rega_write`, `regb_write`, `reg_src2`, `alu_src_b`, `alu_op`, `alu_out_write`, `reg_write`, `mem_to_reg`, `mem_write`) e retorno (`opcode`, `zero`) são ligados diretamente por sinais internos, com os submódulos declarados via `component`.
 * **Displays e LEDs:**
   * `HEX3..HEX0` recebem os 4 *nibbles* de `pc`.
   * `hex_hi <= reg_ula when SW(17) = '1' else rdm;` seleciona entre `RegULA` e `mem_data_out` para exibição em `HEX7..HEX4`.
@@ -430,7 +428,7 @@ end rtl;
 Testbench unitário em VHDL-93 para validar todas as operações da ULA (`ADD`, `SUB`, `AND`, `OR`, `SLT`) e a flag `zero`.
 
 ### Explicação Detalhada Bloco a Bloco
-* Declara sinais locais inicializados em zero (`a`, `b`, `op`) e saídas (`result`, `zero`), instancia `entity work.alu`.
+* Declara o componente `alu` e sinais locais inicializados em zero (`a`, `b`, `op`) e saídas (`result`, `zero`), instanciando `dut : alu`.
 * No processo de estímulo sequencial, aplica 8 casos de teste com `wait for 20 ns;` e verifica cada resultado com `assert ... report ... severity error;`, incluindo soma com *overflow* (`0xFFFF + 0x0001 = 0x0000` com `zero = '1'`) e comparação com sinal (`0xFFFF < 0x0001`).
 
 ### Pontos-Chave para a Apresentação
@@ -462,7 +460,8 @@ Testbench unitário em VHDL-93 para validar escrita/leitura em `R1` e `R2`, bloq
 Testbench de integração em VHDL-93 que conecta `control_unit` e `datapath`, gera clock de 50 MHz, aplica reset, mantém `en <= '1'` e executa o programa inicializado na RAM (`programa_teste`) para inspeção das formas de onda no ModelSim.
 
 ### Explicação Detalhada Bloco a Bloco
-* Instancia `u_control` (`entity work.control_unit`) e `u_datapath` (`entity work.datapath`), interligando todos os sinais de controle e observação (`dbg_pc`, `dbg_rdm`, `dbg_ula`, `ledg`, `ledr`).
+* Instancia `u_control` (`control_unit`) e `u_datapath` (`datapath`) declarados via `component`, interligando todos os sinais de controle e observação (`dbg_pc`, `dbg_rdm`, `dbg_ula`, `ledg`, `ledr`).
+* A memória RAM (`u_datapath/ram`) é carregada no ModelSim pelo script `sim/cpu_tb.do` via `mem load -i ../mif/programa_teste.mif -format mti /cpu_tb/u_datapath/ram`.
 * Gera clock com `clk <= not clk after 10 ns;`.
 * No processo de estímulo: aplica `rst <= '1'` e `en <= '1'` por `40 ns` (2 ciclos de clock), depois `rst <= '0'` e `wait for 1000 ns;` (50 ciclos, suficiente para os 36 ciclos do `programa_teste` até o laço final `JMP 6`), encerrando com `wait;`.
 

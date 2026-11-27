@@ -7,6 +7,20 @@ end register_file_tb;
 
 architecture sim of register_file_tb is
 
+    component register_file is
+        port (
+            clk        : in  std_logic;
+            rst        : in  std_logic;
+            reg_write  : in  std_logic;
+            read_reg1  : in  std_logic_vector(2 downto 0);
+            read_reg2  : in  std_logic_vector(2 downto 0);
+            write_reg  : in  std_logic_vector(2 downto 0);
+            write_data : in  std_logic_vector(15 downto 0);
+            read_data1 : out std_logic_vector(15 downto 0);
+            read_data2 : out std_logic_vector(15 downto 0)
+        );
+    end component;
+
     signal clk        : std_logic := '0';
     signal rst        : std_logic := '1';
     signal reg_write  : std_logic := '0';
@@ -21,7 +35,7 @@ begin
 
     clk <= not clk after 10 ns;
 
-    dut : entity work.register_file
+    dut : register_file
         port map (
             clk        => clk,
             rst        => rst,

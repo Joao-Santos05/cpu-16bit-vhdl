@@ -12,6 +12,8 @@ entity control_unit is
         pc_write      : out std_logic;
         pc_src        : out std_logic_vector(1 downto 0);
         end_src       : out std_logic;
+        rdm_src       : out std_logic;
+        rdm_write     : out std_logic;
         ir_write      : out std_logic;
         rega_write    : out std_logic;
         regb_write    : out std_logic;
@@ -62,13 +64,15 @@ begin
         end if;
     end process;
 
-    -- Logica de proximo estado e sinais de controle
+    -- Logica combinacional de proximo estado e sinais de controle
     process (estado, opcode, zero)
     begin
         prox_estado   <= S_FETCH;
         pc_write      <= '0';
         pc_src        <= "00";
         end_src       <= '0';
+        rdm_src       <= '0';
+        rdm_write     <= '0';
         ir_write      <= '0';
         rega_write    <= '0';
         regb_write    <= '0';
@@ -92,8 +96,10 @@ begin
                 prox_estado <= S_WAIT_MEM;
 
             when S_WAIT_MEM =>
-                -- mem_data_out ja contem a instrucao; captura no IR
+                -- Captura a instrucao buscada em IR e RDM
                 ir_write    <= '1';
+                rdm_src     <= '0';
+                rdm_write   <= '1';
                 ledg        <= "0001";
                 ledr        <= "00000000000010";
                 prox_estado <= S_DECODE;
@@ -161,29 +167,35 @@ begin
                 prox_estado   <= S_EXEC_LD_MEM;
 
             when S_EXEC_LD_MEM =>
-                -- end_src=1 -> endereco da RAM vem de RegULA; atualiza mem_data_out na borda
+                -- end_src=1 -> endereco da RAM vem de RegULA; atualiza ram_q na borda
                 end_src     <= '1';
                 ledg        <= "0111";
                 ledr        <= "00000010000000";
                 prox_estado <= S_EXEC_LD_WB;
 
             when S_EXEC_LD_WB =>
-                mem_to_reg  <= '1'; -- mem_data_out (RDM)
+                -- Grava dado lido no registrador destino e mantem visivel em RDM
+                mem_to_reg  <= '1';
                 reg_write   <= '1';
+                rdm_src     <= '0';
+                rdm_write   <= '1';
                 ledg        <= "1000";
                 ledr        <= "00000100000000";
                 prox_estado <= S_FETCH;
 
             when S_EXEC_ST_ADDR =>
+                -- Calcula endereco em RegULA e carrega RegB em RDM
                 alu_src_b     <= '1'; -- Imediato
                 alu_op        <= "000"; -- ADD
                 alu_out_write <= '1';
+                rdm_src       <= '1';
+                rdm_write     <= '1';
                 ledg          <= "1001";
                 ledr          <= "00001000000000";
                 prox_estado   <= S_EXEC_ST_MEM;
 
             when S_EXEC_ST_MEM =>
-                -- end_src=1 -> endereco vem de RegULA; grava RegB na RAM
+                -- end_src=1 -> endereco vem de RegULA; grava RDM na RAM
                 end_src     <= '1';
                 mem_write   <= '1';
                 ledg        <= "1010";

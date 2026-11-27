@@ -7,6 +7,16 @@ end alu_tb;
 
 architecture sim of alu_tb is
 
+    component alu is
+        port (
+            a      : in  std_logic_vector(15 downto 0);
+            b      : in  std_logic_vector(15 downto 0);
+            op     : in  std_logic_vector(2 downto 0);
+            result : out std_logic_vector(15 downto 0);
+            zero   : out std_logic
+        );
+    end component;
+
     signal a      : std_logic_vector(15 downto 0) := (others => '0');
     signal b      : std_logic_vector(15 downto 0) := (others => '0');
     signal op     : std_logic_vector(2 downto 0)  := "000";
@@ -15,7 +25,7 @@ architecture sim of alu_tb is
 
 begin
 
-    dut : entity work.alu
+    dut : alu
         port map (
             a      => a,
             b      => b,

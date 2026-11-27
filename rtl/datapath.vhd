@@ -10,6 +10,8 @@ entity datapath is
         pc_write      : in  std_logic;
         pc_src        : in  std_logic_vector(1 downto 0);
         end_src       : in  std_logic;
+        rdm_src       : in  std_logic;
+        rdm_write     : in  std_logic;
         ir_write      : in  std_logic;
         rega_write    : in  std_logic;
         regb_write    : in  std_logic;
@@ -30,25 +32,35 @@ end datapath;
 
 architecture rtl of datapath is
 
+    component register_file is
+        port (
+            clk        : in  std_logic;
+            rst        : in  std_logic;
+            reg_write  : in  std_logic;
+            read_reg1  : in  std_logic_vector(2 downto 0);
+            read_reg2  : in  std_logic_vector(2 downto 0);
+            write_reg  : in  std_logic_vector(2 downto 0);
+            write_data : in  std_logic_vector(15 downto 0);
+            read_data1 : out std_logic_vector(15 downto 0);
+            read_data2 : out std_logic_vector(15 downto 0)
+        );
+    end component;
+
+    component alu is
+        port (
+            a      : in  std_logic_vector(15 downto 0);
+            b      : in  std_logic_vector(15 downto 0);
+            op     : in  std_logic_vector(2 downto 0);
+            result : out std_logic_vector(15 downto 0);
+            zero   : out std_logic
+        );
+    end component;
+
     -- Memoria RAM unificada (256 x 16 bits)
     type ram_type is array (0 to 255) of std_logic_vector(15 downto 0);
-
-    -- Inicializacao padrao para simulacao comportamental (programa_teste)
-    function init_ram return ram_type is
-        variable tmp : ram_type := (others => (others => '0'));
-    begin
-        tmp(0) := "0101001000000101"; -- ADDI R1, R0, 5
-        tmp(1) := "0101010000000011"; -- ADDI R2, R0, 3
-        tmp(2) := "0000011001010000"; -- ADD  R3, R1, R2
-        tmp(3) := "0001100011010000"; -- SUB  R4, R3, R2
-        tmp(4) := "0111011000010100"; -- ST   R3, R0, 20
-        tmp(5) := "0110101000010100"; -- LD   R5, R0, 20
-        tmp(6) := "1010000000000110"; -- JMP  6
-        return tmp;
-    end function;
-
-    signal ram          : ram_type := init_ram;
-    signal mem_data_out : std_logic_vector(15 downto 0) := (others => '0');
+    signal ram   : ram_type;
+    signal ram_q : std_logic_vector(15 downto 0) := (others => '0');
+    signal rdm   : std_logic_vector(15 downto 0) := (others => '0');
 
     attribute ram_init_file : string;
     attribute ram_init_file of ram : signal is "programa_teste.mif";
@@ -77,12 +89,13 @@ architecture rtl of datapath is
 
 begin
 
-    -- Registradores sequenciais (borda de subida, habilitados por en)
+    -- Registradores sequenciais do datapath (borda de subida, habilitados por en)
     process (clk, rst)
     begin
         if rst = '1' then
             pc      <= (others => '0');
             ir      <= (others => '0');
+            rdm     <= (others => '0');
             reg_a   <= (others => '0');
             reg_b   <= (others => '0');
             reg_ula <= (others => '0');
@@ -92,7 +105,14 @@ begin
                     pc <= pc_next;
                 end if;
                 if ir_write = '1' then
-                    ir <= mem_data_out;
+                    ir <= ram_q;
+                end if;
+                if rdm_write = '1' then
+                    if rdm_src = '1' then
+                        rdm <= reg_b;
+                    else
+                        rdm <= ram_q;
+                    end if;
                 end if;
                 if rega_write = '1' then
                     reg_a <= rf_data1;
@@ -107,17 +127,19 @@ begin
         end if;
     end process;
 
-    -- Memoria RAM unificada (sem reset, apenas borda de subida com en = '1')
+    -- O bloco sincrono da RAM ja registra o endereco na entrada,
+    -- fazendo o papel do REM sem adicionar 1 ciclo extra de latencia.
     mem_addr <= reg_ula(7 downto 0) when end_src = '1' else pc(7 downto 0);
 
+    -- Memoria RAM unificada (sem reset, apenas borda de subida com en = '1')
     process (clk)
     begin
         if rising_edge(clk) then
             if en = '1' then
                 if mem_write = '1' then
-                    ram(to_integer(unsigned(mem_addr))) <= reg_b;
+                    ram(to_integer(unsigned(mem_addr))) <= rdm;
                 end if;
-                mem_data_out <= ram(to_integer(unsigned(mem_addr)));
+                ram_q <= ram(to_integer(unsigned(mem_addr)));
             end if;
         end if;
     end process;
@@ -138,10 +160,10 @@ begin
 
     -- Banco de registradores
     rs2_addr <= ir(11 downto 9) when reg_src2 = '1' else ir(5 downto 3);
-    wb_data  <= mem_data_out when mem_to_reg = '1' else reg_ula;
+    wb_data  <= rdm when mem_to_reg = '1' else reg_ula;
     rf_we    <= en and reg_write;
 
-    u_regfile : entity work.register_file
+    u_regfile : register_file
         port map (
             clk        => clk,
             rst        => rst,
@@ -157,7 +179,7 @@ begin
     -- ULA e MUX da entrada B
     alu_b <= imm_ext when alu_src_b = '1' else reg_b;
 
-    u_alu : entity work.alu
+    u_alu : alu
         port map (
             a      => reg_a,
             b      => alu_b,
@@ -169,7 +191,7 @@ begin
     -- Saidas de controle e depuracao
     opcode  <= ir(15 downto 12);
     dbg_pc  <= pc;
-    dbg_rdm <= mem_data_out;
+    dbg_rdm <= rdm;
     dbg_ula <= reg_ula;
 
 end rtl;
