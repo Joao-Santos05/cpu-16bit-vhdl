@@ -183,7 +183,7 @@ entity control_unit is
         alu_op        : out std_logic_vector(2 downto 0);  -- Operacao da ULA
         alu_out_write : out std_logic;                     -- Habilita captura em RegULA
         reg_write     : out std_logic;                     -- Habilita escrita no banco de registradores
-        mem_to_reg    : out std_logic;                     -- 0: RegULA | 1: mem_data_out (RDM)
+        mem_to_reg    : out std_logic;                     -- 0: RegULA | 1: ram_q (dado lido da RAM)
         mem_write     : out std_logic;                     -- Habilita escrita na RAM
         ledg          : out std_logic_vector(3 downto 0);  -- Codigo binario do estado
         ledr          : out std_logic_vector(13 downto 0)  -- Estado em one-hot
@@ -278,7 +278,7 @@ Contém a memória RAM unificada (`256 x 16` bits), os registradores internos (`
    * `pc_jmp <= "0000" & ir(11 downto 0);` (zero-extension de 12 para 16 bits).
    * `with pc_src select pc_next <= ...` seleciona o próximo valor de `PC`.
    * `rs2_addr` escolhe `ir(11 downto 9)` (`Ri`) ou `ir(5 downto 3)` (`Rk`).
-   * `wb_data <= rdm when mem_to_reg = '1' else reg_ula;` escolhe `rdm` (`LD`) ou `reg_ula` (Tipo R / `ADDI`).
+   * `wb_data <= ram_q when mem_to_reg = '1' else reg_ula;` escolhe `ram_q` (`LD`) ou `reg_ula` (Tipo R / `ADDI`), garantindo que o banco grave o dado já estável na saída da RAM em `S_EXEC_LD_WB` enquanto `rdm` captura `ram_q` na mesma borda para exibição em `HEX7–4`.
    * `rf_we <= en and reg_write;` garante que o banco só grave quando `en = '1'`.
    * `alu_b` escolhe `imm_ext` ou `reg_b`.
    * `register_file` e `alu` são declarados via `component` na `architecture` e instanciados por nome.

@@ -160,7 +160,7 @@ begin
 
     -- Banco de registradores
     rs2_addr <= ir(11 downto 9) when reg_src2 = '1' else ir(5 downto 3);
-    wb_data  <= rdm when mem_to_reg = '1' else reg_ula;
+    wb_data  <= ram_q when mem_to_reg = '1' else reg_ula;
     rf_we    <= en and reg_write;
 
     u_regfile : register_file
